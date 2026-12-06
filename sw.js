@@ -1,5 +1,5 @@
 /* Service Worker for Project Tracker Voice PWA (caches static app shell only). */
-const CACHE_NAME = 'pt-voice-pwa-v2';
+const CACHE_NAME = 'pt-voice-pwa-v3';
 const ASSETS = [
   './',
   './index.html',

@@ -21,7 +21,9 @@
     bridgeSource: null,
     bridgeOrigin: '',
     popupWin: null,
+    popupPoll: null,
     connTimer: null,
+    connFailed: false,
     reqSeq: 0,
     pendingReqs: {},
     cfg: null,
@@ -67,30 +69,52 @@
   }
   function connectIframe() {
     clearTimeout(ST.connTimer);
+    clearInterval(ST.popupPoll);
     ST.connected = false;
+    ST.connFailed = false;
     ST.bridgeSource = null;
     ST.bridgeOrigin = '';
     setConnState('wait', 'Connecting...');
+    updateStatus();
     var url = bridgeUrl(false);
-    if (!url) { setConnState('err', 'Set Web App URL'); return; }
+    if (!url) { ST.connFailed = true; setConnState('err', 'Set Web App URL'); updateStatus(); return; }
     $('bridgeFrame').src = url;
     ST.connTimer = setTimeout(function () {
       if (!ST.connected) {
+        ST.connFailed = true;
         setConnState('err', 'Tap to connect');
         $('connectBarText').textContent = 'Could not auto-connect (third-party cookies blocked, not signed in, or ' +
           window.location.origin + ' is not listed in VOICE_PWA_ORIGINS).';
+        updateStatus();
       }
     }, 6500);
   }
   function connectPopup() {
     var url = bridgeUrl(true);
     if (!url) { openSetupModal(); return; }
+    clearTimeout(ST.connTimer);
+    clearInterval(ST.popupPoll);
+    ST.connFailed = false;
     setConnState('wait', 'Connecting via popup...');
-    ST.popupWin = window.open(url, 'pt_voice_bridge_popup', 'width=460,height=340');
+    updateStatus('Waiting for Google sign-in popup...');
+    ST.popupWin = window.open(url, 'pt_voice_bridge_popup', 'width=460,height=520');
     if (!ST.popupWin) {
+      ST.connFailed = true;
       setConnState('err', 'Popup blocked');
       $('connectBarText').textContent = 'Your browser blocked the popup. Allow popups for this app and click Connect Google Session again.';
+      updateStatus();
+      return;
     }
+    ST.popupPoll = setInterval(function () {
+      if (ST.connected) { clearInterval(ST.popupPoll); return; }
+      try {
+        if (!ST.popupWin || ST.popupWin.closed) {
+          clearInterval(ST.popupPoll);
+          ST.popupWin = null;
+          if (!ST.connected) connectIframe();
+        }
+      } catch (e) {}
+    }, 600);
   }
   function bridgeCall(action, payload) {
     return new Promise(function (resolve, reject) {
@@ -127,9 +151,11 @@
     if (d.type === 'PT_VOICE_BRIDGE_READY') {
       var wasConnected = ST.connected && ST.bridgeSource === ev.source;
       ST.connected = true;
+      ST.connFailed = false;
       ST.bridgeSource = ev.source;
       ST.bridgeOrigin = ev.origin;
       clearTimeout(ST.connTimer);
+      clearInterval(ST.popupPoll);
       setConnState('ok', d.user ? String(d.user).split('@')[0] : 'Connected');
       if (!wasConnected) loadVoiceConfig();
       return;
@@ -437,7 +463,12 @@
     if (ST.speaking) { st.innerHTML = 'Speaking reply... <a href="#" id="stopSpkLink">Stop</a>'; return; }
     if (ST.pendingDraft) { st.textContent = 'Waiting for ' + (ST.pendingDraft.missing || 'details') + ' - tap mic or type (say "cancel" to abort).'; return; }
     if (ST.pendingPlan) { st.textContent = 'Say "confirm" or "cancel", or tap the buttons above.'; return; }
-    if (!ST.connected) { st.textContent = 'Connecting to Project Tracker...'; return; }
+    if (!ST.connected) {
+      st.textContent = ST.connFailed
+        ? 'Not connected. Tap "Connect Google Session" above or open Setup.'
+        : 'Connecting to Project Tracker...';
+      return;
+    }
     st.textContent = hasSpeechRec() && window.isSecureContext
       ? 'Tap the microphone (or press Space) to speak.'
       : 'Type or dictate a command or question below.';
